@@ -2,6 +2,12 @@
 
 Generate and verify HTTP digest fields with Web Crypto. Supports [RFC 9530](https://www.rfc-editor.org/rfc/rfc9530.html) and [HTTP Unencoded Digest, draft 05](https://datatracker.ietf.org/doc/html/draft-ietf-httpbis-unencoded-digest-05). ESM with TypeScript declarations.
 
+```sh
+npm install digest-fields
+```
+
+Use an ES2022 runtime with Web Crypto (Node.js, Cloudflare Workers or a browser in a secure context).
+
 ```ts
 import { digest, verifyDigest } from "digest-fields";
 
@@ -36,7 +42,7 @@ const want = serializeWantDigest({ "sha-512": 3, "sha-256": 10, unixsum: 0 });
 const algorithm = selectAlgorithm(parseWantDigest(want));
 const body = new TextEncoder().encode("An unexceptional string\n");
 if (algorithm) {
-  const headers = new Headers({ "Unencoded-Digest": await digest(body, [algorithm]) });
+  const headers = new Headers({ "Unencoded-Digest": await digest(body, algorithm) });
   console.log(headers.get("Unencoded-Digest"));
 }
 ```
@@ -45,7 +51,7 @@ Weights are integers from 0 to 10. Selection takes the highest positive supporte
 
 ## Verification policy
 
-- `digest(bytes)` defaults to SHA-256. Pass `["sha-256", "sha-512"]` to send both. Web Crypto takes the whole input at once.
+- `digest(bytes)` defaults to SHA-256. Pass `"sha-512"` for SHA-512 or `["sha-256", "sha-512"]` for both. Web Crypto takes the whole input at once.
 - `verifyDigest(bytes, field, required?)` returns false for missing, malformed or unsupported-only fields. Every supported digest present must match. Pass `"sha-512"` as the third argument to require its presence. Web Crypto errors propagate.
 - `parseDigest(field)` returns a record of Uint8Array values. `serializeDigest(record)` accepts precomputed bytes, including output from an incremental hasher. Both field parsers preserve unknown algorithm names, ignore parameters and throw on invalid syntax or member types. Structured Fields uses the last occurrence of a repeated key.
 

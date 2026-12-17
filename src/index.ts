@@ -11,7 +11,11 @@ function supported(name: string): name is Algorithm {
 
 function toBufferSource(data: Bytes): ArrayBuffer | Uint8Array<ArrayBuffer> {
 	if (data instanceof ArrayBuffer) return data;
-	if (!ArrayBuffer.isView(data)) throw new TypeError("Expected digest bytes");
+	if (!ArrayBuffer.isView(data)) {
+		// Check the native ArrayBuffer brand across realms before constructing a local view.
+		Reflect.get(ArrayBuffer.prototype, "byteLength", data);
+		return new Uint8Array(data);
+	}
 	if (data.buffer instanceof ArrayBuffer) {
 		return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
 	}
@@ -43,21 +47,28 @@ export function serializeDigest(digests: Readonly<Partial<Record<string, Bytes>>
 	return serializeDictionary(entries);
 }
 
-/** Hash the supplied bytes and return a field value ready for Headers.set(). */
-export async function digest(
-	data: Bytes,
-	algorithms: readonly Algorithm[] = ["sha-256"],
-): Promise<string> {
-	const names = [...new Set(algorithms)];
-	if (!names.length || !names.every(supported)) throw new TypeError("Expected SHA-256 or SHA-512");
+function hash(data: Bytes, names: Algorithm[]) {
 	const bytes = toBufferSource(data);
-	const entries = await Promise.all(
+	// Start every hash before yielding so callers cannot change the input between hashes.
+	return Promise.all(
 		names.map(async (name) => [name, await crypto.subtle.digest(name, bytes)] as const),
 	);
-	return serializeDictionary(Object.fromEntries(entries));
 }
 
-/** Require at least one supported digest and verify every supported member. */
+/** Hash the supplied bytes with one or more algorithms. Defaults to SHA-256. */
+export async function digest(
+	data: Bytes,
+	algorithms: Algorithm | readonly Algorithm[] = "sha-256",
+): Promise<string> {
+	const names = typeof algorithms === "string" ? [algorithms] : [...new Set(algorithms)];
+	if (!names.length || !names.every(supported)) throw new TypeError("Expected SHA-256 or SHA-512");
+	return serializeDictionary(Object.fromEntries(await hash(data, names)));
+}
+
+/**
+ * Require at least one supported digest and verify every supported member.
+ * Missing, malformed or mismatched fields return false. Web Crypto errors reject the promise.
+ */
 export async function verifyDigest(
 	data: Bytes,
 	field: string | null | undefined,
@@ -75,16 +86,11 @@ export async function verifyDigest(
 	for (const name of names) {
 		if (digests[name]?.length !== (name === "sha-256" ? 32 : 64)) return false;
 	}
-	if (required !== undefined && names[0] !== required) {
-		names.reverse();
-	}
 
-	const bytes = toBufferSource(data);
-	for (const name of names) {
+	for (const [name, buffer] of await hash(data, names)) {
 		const expected = digests[name];
-		if (!expected) return false;
-		const actual = new Uint8Array(await crypto.subtle.digest(name, bytes));
-		if (actual.length !== expected.length) return false;
+		const actual = new Uint8Array(buffer);
+		if (actual.length !== expected?.length) return false;
 		let difference = 0;
 		for (let i = 0; i < expected.length; i++) {
 			difference |= (actual[i] ?? 0) ^ (expected[i] ?? 0);

@@ -57,6 +57,14 @@ test("verification requires a supported match and rejects conflicting digests", 
 	}
 });
 
+test("both hashes verify the bytes supplied at call time", async () => {
+	const body = plain.slice();
+	const mixed = `${sha256}, ${await digest(new Uint8Array(body.length), "sha-512")}`;
+	const pending = verifyDigest(body, mixed);
+	body.fill(0);
+	expect(await pending).toBe(false);
+});
+
 test("verification rejects wrong-length digests before hashing", async () => {
 	const spy = vi.spyOn(crypto.subtle, "digest");
 	try {
@@ -79,6 +87,19 @@ test("precomputed bytes respect view boundaries, input validation and Structured
 	expect(() =>
 		serializeDigest(new Map([["sha-256", "not-bytes"]]) as unknown as Record<string, Uint8Array>),
 	).toThrow(TypeError);
+});
+
+test.runIf(typeof document !== "undefined")("accepts buffers from another realm", async () => {
+	const frame = document.body.appendChild(document.createElement("iframe"));
+	try {
+		const realm = frame.contentDocument?.defaultView;
+		if (!realm) throw new Error("Missing iframe window");
+		const buffer = new realm.Uint8Array(plain).buffer;
+		expect(await digest(buffer)).toBe(sha256);
+		expect(serializeDigest({ future: buffer.slice(0, 1) })).toBe("future=:QQ==:");
+	} finally {
+		frame.remove();
+	}
 });
 
 test("SharedArrayBuffer-backed views work across digest, verifyDigest and serializeDigest", async () => {
