@@ -16,14 +16,21 @@ function supported(name: string): name is Algorithm {
 	return name === "sha-256" || name === "sha-512";
 }
 
+function isResizable(buffer: ArrayBuffer): boolean {
+	return Reflect.get(ArrayBuffer.prototype, "resizable", buffer) === true;
+}
+
 function toBufferSource(data: Bytes): ArrayBuffer | Uint8Array<ArrayBuffer> {
-	if (data instanceof ArrayBuffer) return data;
+	if (data instanceof ArrayBuffer) {
+		return isResizable(data) ? new Uint8Array(data).slice() : data;
+	}
 	if (!ArrayBuffer.isView(data)) {
 		// Check the native ArrayBuffer brand across realms before constructing a local view.
 		Reflect.get(ArrayBuffer.prototype, "byteLength", data);
-		return new Uint8Array(data);
+		const view = new Uint8Array(data);
+		return isResizable(data) ? view.slice() : view;
 	}
-	if (data.buffer instanceof ArrayBuffer) {
+	if (data.buffer instanceof ArrayBuffer && !isResizable(data.buffer)) {
 		return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
 	}
 	const copy = new Uint8Array(data.byteLength);

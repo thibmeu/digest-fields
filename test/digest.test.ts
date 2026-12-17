@@ -44,6 +44,10 @@ test("verification requires a supported match and rejects conflicting digests", 
 	expect(await verifyDigest(plain, sha256, "sha-512")).toBe(false);
 	expect(await verifyDigest(plain.subarray(0, -1), sha512)).toBe(false);
 	expect(await verifyDigest(plain, `${sha256}, ${sha512.replace("Wjy", "Xjy")}`)).toBe(false);
+	const flippedLastByte = parseDigest(sha256)["sha-256"]?.slice();
+	if (!flippedLastByte) throw new Error("Missing parsed sha-256");
+	flippedLastByte[31] = (flippedLastByte[31] ?? 0) ^ 1;
+	expect(await verifyDigest(plain, serializeDigest({ "sha-256": flippedLastByte }))).toBe(false);
 	for (const field of [
 		null,
 		undefined,
@@ -75,11 +79,17 @@ test("verification rejects wrong-length digests before hashing", async () => {
 	}
 });
 
-test("precomputed bytes respect view boundaries, input validation and Structured Fields key syntax", () => {
+test("precomputed bytes respect view boundaries, input validation and Structured Fields key syntax", async () => {
 	const bytes = Uint8Array.of(0, 255, 0).subarray(1, 2);
+	const view = new DataView(Uint8Array.of(0, 0x41, 0x42, 0).buffer, 1, 2);
 	expect(serializeDigest({ future: bytes })).toBe("future=:/w==:");
 	expect(serializeDigest({ future: bytes.slice().buffer, skip: undefined })).toBe("future=:/w==:");
+	expect(serializeDigest({ "a.b": view, constructor: bytes })).toBe(
+		"a.b=:QUI=:, constructor=:/w==:",
+	);
+	expect(await digest(view)).toBe(await digest(Uint8Array.of(0x41, 0x42)));
 	expect(parseDigest("future=:/w==:;ext")).toEqual({ future: bytes });
+	expect(Object.getPrototypeOf(parseDigest("constructor=:/w==:"))).toBeNull();
 	expect(() => serializeDigest({ "x, y": bytes })).toThrow();
 	expect(() => serializeDigest({ "sha-256": "not-bytes" as unknown as Uint8Array })).toThrow(
 		TypeError,
@@ -89,6 +99,11 @@ test("precomputed bytes respect view boundaries, input validation and Structured
 	).toThrow(TypeError);
 });
 
+type ResizableArrayBufferConstructor = new (
+	byteLength: number,
+	options: { maxByteLength: number },
+) => ArrayBuffer;
+
 test.runIf(typeof document !== "undefined")("accepts buffers from another realm", async () => {
 	const frame = document.body.appendChild(document.createElement("iframe"));
 	try {
@@ -97,6 +112,14 @@ test.runIf(typeof document !== "undefined")("accepts buffers from another realm"
 		const buffer = new realm.Uint8Array(plain).buffer;
 		expect(await digest(buffer)).toBe(sha256);
 		expect(serializeDigest({ future: buffer.slice(0, 1) })).toBe("future=:QQ==:");
+		if ("resizable" in ArrayBuffer.prototype) {
+			const ResizableArrayBuffer = realm.ArrayBuffer as unknown as ResizableArrayBufferConstructor;
+			const resizable = new ResizableArrayBuffer(plain.length, {
+				maxByteLength: plain.length + 8,
+			});
+			new Uint8Array(resizable).set(plain);
+			expect(await digest(resizable)).toBe(sha256);
+		}
 	} finally {
 		frame.remove();
 	}
@@ -113,6 +136,25 @@ test("SharedArrayBuffer-backed views work across digest, verifyDigest and serial
 	expect(serializeDigest({ future: shared.subarray(1, 2) })).toBe("future=:QQ==:");
 });
 
+test("resizable ArrayBuffers and views work across digest, verifyDigest and serializeDigest", async () => {
+	if (!("resizable" in ArrayBuffer.prototype)) return;
+	const ResizableArrayBuffer = ArrayBuffer as unknown as ResizableArrayBufferConstructor;
+	const resizable = new ResizableArrayBuffer(plain.length + 2, {
+		maxByteLength: plain.length + 16,
+	});
+	const bytes = new Uint8Array(resizable);
+	bytes.set(plain, 1);
+	const slice = new DataView(resizable, 1, plain.length);
+	expect(await digest(slice)).toBe(sha256);
+	expect(await verifyDigest(slice, sha256)).toBe(true);
+	expect(serializeDigest({ future: new Uint8Array(resizable, 1, 1) })).toBe("future=:QQ==:");
+
+	const exact = new ResizableArrayBuffer(plain.length, { maxByteLength: plain.length + 16 });
+	new Uint8Array(exact).set(plain);
+	expect(await digest(exact)).toBe(sha256);
+	expect(await verifyDigest(exact, sha256)).toBe(true);
+});
+
 test("RFC 9530 §4 — negotiate only supported algorithms with positive weights", () => {
 	const field = "sha-512=3, sha-256=10, unixsum=0";
 	const preferences = parseWantDigest(`${field};q=1.0;note=", x=2.0"`);
@@ -120,6 +162,8 @@ test("RFC 9530 §4 — negotiate only supported algorithms with positive weights
 	expect(selectAlgorithm(preferences)).toBe("sha-256");
 	expect(selectAlgorithm({ "sha-256": 1, "sha-512": 1 })).toBe("sha-512");
 	expect(selectAlgorithm({ "sha-256": 0, future: 10 })).toBeUndefined();
+	expect(selectAlgorithm(Object.create({ "sha-256": 10 }))).toBeUndefined();
+	expect(parseWantDigest("a.b=5, constructor=3")).toEqual({ "a.b": 5, constructor: 3 });
 	expect(serializeWantDigest({ "sha-256": 5, "sha-512": undefined })).toBe("sha-256=5");
 });
 
