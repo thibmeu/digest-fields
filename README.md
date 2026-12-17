@@ -9,12 +9,12 @@ npm install digest-fields
 Use an ES2022 runtime with Web Crypto (Node.js, Cloudflare Workers or a browser in a secure context).
 
 ```ts
-import { digest, verifyDigest } from "digest-fields";
+import { CONTENT_DIGEST_HEADER, digest, verifyDigest } from "digest-fields";
 
 const body = new TextEncoder().encode('{"hello": "world"}\n');
-const headers = new Headers({ "Content-Digest": await digest(body) });
+const headers = new Headers({ [CONTENT_DIGEST_HEADER]: await digest(body) });
 
-if (!(await verifyDigest(body, headers.get("Content-Digest")))) {
+if (!(await verifyDigest(body, headers.get(CONTENT_DIGEST_HEADER)))) {
   throw new Error("Missing or invalid Content-Digest");
 }
 ```
@@ -33,7 +33,13 @@ For HEAD, content is empty. Representation digests still cover the complete sele
 
 ## Preferences
 
-Use the same syntax for Want-Content-Digest, Want-Repr-Digest and Want-Unencoded-Digest.
+Each digest field has a corresponding preference field. Both names are exported as constants.
+
+| Digest field | Preference field |
+| --- | --- |
+| `CONTENT_DIGEST_HEADER` | `WANT_CONTENT_DIGEST_HEADER` |
+| `REPR_DIGEST_HEADER` | `WANT_REPR_DIGEST_HEADER` |
+| `UNENCODED_DIGEST_HEADER` | `WANT_UNENCODED_DIGEST_HEADER` |
 
 ```ts
 import { digest, parseWantDigest, selectAlgorithm, serializeWantDigest } from "digest-fields";
@@ -62,3 +68,7 @@ A digest alone cannot authenticate a sender. An attacker who can replace both th
 Run `npm ci`, then `npm test`. The same tests run in Workers with `npm run test:workers` and in Chromium and Firefox with `npm run test:browser` after `npx playwright install chromium firefox`.
 
 Run `npm run lint`, `npm run typecheck`, `npm run build` and `npm run check:package` before publishing.
+
+## License
+
+MIT

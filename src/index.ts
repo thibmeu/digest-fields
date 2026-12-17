@@ -1,5 +1,12 @@
 import { parseDictionary, serializeDictionary } from "structured-headers";
 
+export const CONTENT_DIGEST_HEADER = "Content-Digest";
+export const REPR_DIGEST_HEADER = "Repr-Digest";
+export const UNENCODED_DIGEST_HEADER = "Unencoded-Digest";
+export const WANT_CONTENT_DIGEST_HEADER = "Want-Content-Digest";
+export const WANT_REPR_DIGEST_HEADER = "Want-Repr-Digest";
+export const WANT_UNENCODED_DIGEST_HEADER = "Want-Unencoded-Digest";
+
 export type Algorithm = "sha-256" | "sha-512";
 export type Bytes = ArrayBuffer | ArrayBufferView;
 export type Digests = Partial<Record<string, Uint8Array<ArrayBuffer>>>;
