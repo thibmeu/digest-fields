@@ -9,7 +9,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ### Added
 
 - RFC 9530 (`Content-Digest`, `Repr-Digest`, `Want-Content-Digest`, `Want-Repr-Digest`) and HTTP Unencoded Digest draft-05 (`Unencoded-Digest`, `Want-Unencoded-Digest`) header constants and field helpers.
-- `digest` and `verifyDigest` using Web Crypto (`sha-256`, `sha-512`), throwing `DigestError` (`missing`, `malformed`, `unsupported`, `mismatch`) on verification failure.
+- `digest` and `verifyDigest` using Web Crypto (`sha-256`, `sha-512`), throwing `DigestError` (`missing`, `malformed`, `unsupported`, `invalid`, `mismatch`) on verification failure.
+- RFC 9457 Problem Details helpers (`digestProblem`, `unsupportedAlgorithmsProblem`, `invalidDigestsProblem`, `mismatchedDigestsProblem`) and type URI constants for HTTP Problem Types for Digest Fields draft-06.
 - `parseDigest` and `serializeDigest` for Structured Fields digest dictionaries and precomputed hashes.
 - `parseWantDigest`, `serializeWantDigest`, and `selectAlgorithm` for digest preference negotiation.
 - ESM build with TypeScript declarations for Node.js, Cloudflare Workers, and browsers.

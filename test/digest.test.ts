@@ -68,7 +68,7 @@ test("verification requires a supported match and rejects conflicting digests", 
 		["", "missing"],
 		["   ", "missing"],
 		["md5=:AQ==:", "unsupported"],
-		["sha-256=:AQ==:", "mismatch"],
+		["sha-256=:AQ==:", "invalid"],
 		[`${sha256}, bad=1`, "malformed"],
 		[`${sha256}, x=:!:`, "malformed"],
 	] as const) {
@@ -91,7 +91,7 @@ test("verification rejects wrong-length digests before hashing", async () => {
 	const spy = vi.spyOn(crypto.subtle, "digest");
 	try {
 		await expect(verifyDigest(plain, `sha-256=:AQ==:, ${sha512}`)).rejects.toMatchObject({
-			code: "mismatch",
+			code: "invalid",
 		});
 		expect(spy).not.toHaveBeenCalled();
 	} finally {
@@ -129,8 +129,10 @@ test.runIf(typeof document !== "undefined")("accepts buffers from another realm"
 	try {
 		const realm = frame.contentDocument?.defaultView;
 		if (!realm) throw new Error("Missing iframe window");
-		const buffer = new realm.Uint8Array(plain).buffer;
+		const view = new realm.Uint8Array(plain);
+		const buffer = view.buffer;
 		expect(await digest(buffer)).toBe(sha256);
+		expect(await digest(view)).toBe(sha256);
 		expect(serializeDigest({ future: buffer.slice(0, 1) })).toBe("future=:QQ==:");
 		if ("resizable" in ArrayBuffer.prototype) {
 			const ResizableArrayBuffer = realm.ArrayBuffer as unknown as ResizableArrayBufferConstructor;
@@ -173,6 +175,39 @@ test("resizable ArrayBuffers and views work across digest, verifyDigest and seri
 	new Uint8Array(exact).set(plain);
 	expect(await digest(exact)).toBe(sha256);
 	await verifyDigest(exact, sha256);
+
+	// Shrinking below a view's bounds makes it out-of-bounds; it must throw, not hash as empty.
+	const shrunk = new ResizableArrayBuffer(8, { maxByteLength: 16 });
+	const oobTyped = new Uint8Array(shrunk, 4, 4);
+	const oobDataView = new DataView(shrunk, 4, 4);
+	(shrunk as ArrayBuffer & { resize: (n: number) => void }).resize(2);
+	const emptySha256 = await digest(new Uint8Array());
+	await expect(digest(oobTyped)).rejects.toThrow(TypeError);
+	await expect(verifyDigest(oobTyped, emptySha256)).rejects.toThrow(TypeError);
+	expect(() => serializeDigest({ "sha-256": oobTyped })).toThrow(TypeError);
+	await expect(digest(oobDataView)).rejects.toThrow(TypeError);
+});
+
+test("detached ArrayBuffers and views are rejected rather than hashed as empty", async () => {
+	if (!("transfer" in ArrayBuffer.prototype)) return;
+	const emptySha256 = await digest(new Uint8Array());
+	const detach = (buffer: ArrayBuffer) =>
+		(buffer as ArrayBuffer & { transfer: () => ArrayBuffer }).transfer();
+
+	const detachedBuffer = new ArrayBuffer(4);
+	detach(detachedBuffer);
+	await expect(digest(detachedBuffer)).rejects.toThrow(TypeError);
+	await expect(verifyDigest(detachedBuffer, emptySha256)).rejects.toThrow(TypeError);
+	expect(() => serializeDigest({ "sha-256": detachedBuffer })).toThrow(TypeError);
+
+	const detachedTyped = new Uint8Array(new ArrayBuffer(4));
+	detach(detachedTyped.buffer);
+	await expect(digest(detachedTyped)).rejects.toThrow(TypeError);
+	expect(() => serializeDigest({ "sha-256": detachedTyped })).toThrow(TypeError);
+
+	const detachedDataView = new DataView(new ArrayBuffer(4));
+	detach(detachedDataView.buffer);
+	await expect(digest(detachedDataView)).rejects.toThrow(TypeError);
 });
 
 test("RFC 9530 §4 — negotiate only supported algorithms with positive weights", () => {

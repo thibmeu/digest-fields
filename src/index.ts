@@ -1,4 +1,7 @@
 import { parseDictionary, serializeDictionary } from "structured-headers";
+import { type Bytes, toBufferSource } from "./bytes.ts";
+
+export type { Bytes };
 
 export const CONTENT_DIGEST_HEADER = "Content-Digest";
 export const REPR_DIGEST_HEADER = "Repr-Digest";
@@ -8,46 +11,59 @@ export const WANT_REPR_DIGEST_HEADER = "Want-Repr-Digest";
 export const WANT_UNENCODED_DIGEST_HEADER = "Want-Unencoded-Digest";
 
 export type Algorithm = "sha-256" | "sha-512";
-export type Bytes = ArrayBuffer | ArrayBufferView;
+export type DigestHeader =
+	| typeof CONTENT_DIGEST_HEADER
+	| typeof REPR_DIGEST_HEADER
+	| typeof UNENCODED_DIGEST_HEADER;
+export type WantDigestHeader =
+	| typeof WANT_CONTENT_DIGEST_HEADER
+	| typeof WANT_REPR_DIGEST_HEADER
+	| typeof WANT_UNENCODED_DIGEST_HEADER;
+export type DigestFieldHeader = DigestHeader | WantDigestHeader;
 export type Digests = Partial<Record<string, Uint8Array<ArrayBuffer>>>;
 export type Preferences = Partial<Record<string, number>>;
-export type DigestErrorCode = "missing" | "malformed" | "unsupported" | "mismatch";
+export type DigestErrorCode = "missing" | "malformed" | "unsupported" | "invalid" | "mismatch";
+
+export type DigestErrorDetail =
+	| {
+			readonly algorithm: string;
+			readonly reason?: undefined;
+			readonly provided?: undefined;
+	  }
+	| {
+			readonly algorithm: string;
+			readonly reason: string;
+			readonly provided?: undefined;
+	  }
+	| {
+			readonly algorithm: string;
+			readonly provided: Uint8Array<ArrayBuffer>;
+			readonly reason?: undefined;
+	  };
 
 /** Why verifyDigest rejected a field. */
 export class DigestError extends Error {
 	override readonly name = "DigestError";
 	readonly code: DigestErrorCode;
+	readonly details: readonly DigestErrorDetail[];
 
-	constructor(code: DigestErrorCode, message: string, options?: ErrorOptions) {
+	constructor(
+		code: DigestErrorCode,
+		message: string,
+		options?: ErrorOptions & { details?: readonly DigestErrorDetail[] },
+	) {
 		super(message, options);
 		this.code = code;
+		this.details = options?.details
+			? options.details.map((detail) =>
+					detail.provided ? { ...detail, provided: detail.provided.slice() } : { ...detail },
+				)
+			: [];
 	}
 }
 
 function supported(name: string): name is Algorithm {
 	return name === "sha-256" || name === "sha-512";
-}
-
-function isResizable(buffer: ArrayBuffer): boolean {
-	return Reflect.get(ArrayBuffer.prototype, "resizable", buffer) === true;
-}
-
-function toBufferSource(data: Bytes): ArrayBuffer | Uint8Array<ArrayBuffer> {
-	if (data instanceof ArrayBuffer) {
-		return isResizable(data) ? new Uint8Array(data).slice() : data;
-	}
-	if (!ArrayBuffer.isView(data)) {
-		// Check the native ArrayBuffer brand across realms before constructing a local view.
-		Reflect.get(ArrayBuffer.prototype, "byteLength", data);
-		const view = new Uint8Array(data);
-		return isResizable(data) ? view.slice() : view;
-	}
-	if (data.buffer instanceof ArrayBuffer && !isResizable(data.buffer)) {
-		return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-	}
-	const copy = new Uint8Array(data.byteLength);
-	copy.set(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
-	return copy;
 }
 
 /** Parse Content-Digest, Repr-Digest or Unencoded-Digest, ignoring parameters. */
@@ -91,10 +107,6 @@ export async function digest(
 	return serializeDictionary(Object.fromEntries(await hash(data, names)));
 }
 
-function mismatch(name: Algorithm): DigestError {
-	return new DigestError("mismatch", `${name} digest does not match the bytes`);
-}
-
 /**
  * Require at least one supported digest and verify every supported member.
  * Throws a DigestError if the field fails verification. Web Crypto errors propagate.
@@ -113,25 +125,57 @@ export async function verifyDigest(
 	} catch (cause) {
 		throw new DigestError("malformed", "Malformed digest field", { cause });
 	}
-	if (!Object.keys(digests).length) throw new DigestError("missing", "Missing digest field");
-	const names = Object.keys(digests).filter(supported);
+	const keys = Object.keys(digests);
+	if (!keys.length) throw new DigestError("missing", "Missing digest field");
+	const names = keys.filter(supported);
 	if (required !== undefined && !names.includes(required)) {
-		throw new DigestError("missing", `Missing required ${required} digest`);
+		throw new DigestError("missing", `Missing required ${required} digest`, {
+			details: [{ algorithm: required }],
+		});
 	}
-	if (!names.length) throw new DigestError("unsupported", "No sha-256 or sha-512 digest");
+	if (!names.length) {
+		throw new DigestError("unsupported", "No sha-256 or sha-512 digest", {
+			details: keys.map((algorithm) => ({ algorithm })),
+		});
+	}
+	const invalid: DigestErrorDetail[] = [];
 	for (const name of names) {
-		if (digests[name]?.length !== (name === "sha-256" ? 32 : 64)) throw mismatch(name);
+		const expectedLength = name === "sha-256" ? 32 : 64;
+		if (digests[name]?.length !== expectedLength) {
+			invalid.push({
+				algorithm: name,
+				reason: `digest value is not ${expectedLength} bytes long`,
+			});
+		}
+	}
+	if (invalid.length) {
+		throw new DigestError(
+			"invalid",
+			invalid.map(({ algorithm, reason }) => `${algorithm} ${reason}`).join("; "),
+			{ details: invalid },
+		);
 	}
 
+	const mismatched: DigestErrorDetail[] = [];
 	for (const [name, buffer] of await hash(data, names)) {
 		const expected = digests[name];
 		const actual = new Uint8Array(buffer);
-		if (actual.length !== expected?.length) throw mismatch(name);
-		let difference = 0;
-		for (let i = 0; i < expected.length; i++) {
-			difference |= (actual[i] ?? 0) ^ (expected[i] ?? 0);
+		let difference = expected ? actual.length ^ expected.length : 1;
+		if (expected && actual.length === expected.length) {
+			for (let i = 0; i < expected.length; i++) {
+				difference |= (actual[i] ?? 0) ^ (expected[i] ?? 0);
+			}
 		}
-		if (difference !== 0) throw mismatch(name);
+		if (difference !== 0) {
+			mismatched.push(expected ? { algorithm: name, provided: expected } : { algorithm: name });
+		}
+	}
+	if (mismatched.length) {
+		throw new DigestError(
+			"mismatch",
+			mismatched.map(({ algorithm }) => `${algorithm} digest does not match the bytes`).join("; "),
+			{ details: mismatched },
+		);
 	}
 }
 
@@ -180,3 +224,15 @@ export function selectAlgorithm(preferences: Readonly<Preferences>): Algorithm |
 	if (sha256 > sha512) return "sha-256";
 	if (sha512 > 0) return "sha-512";
 }
+
+export {
+	DIGEST_INVALID_VALUES_PROBLEM,
+	DIGEST_MISMATCHED_VALUES_PROBLEM,
+	DIGEST_UNSUPPORTED_ALGORITHMS_PROBLEM,
+	type DigestProblem,
+	digestProblem,
+	invalidDigestsProblem,
+	mismatchedDigestsProblem,
+	PROBLEM_JSON_MEDIA_TYPE,
+	unsupportedAlgorithmsProblem,
+} from "./problem.ts";

@@ -1,7 +1,7 @@
 {
 	"name": "digest-fields",
 	"version": "0.1.0",
-	"description": "HTTP digest and preference fields for RFC 9530 and Unencoded-Digest",
+	"description": "HTTP digest, preference, and RFC 9457 problem detail fields for RFC 9530 and Unencoded-Digest",
 	"type": "module",
 	"sideEffects": false,
 	"types": "./dist/index.d.mts",
@@ -24,14 +24,17 @@
 		"check:package": "publint && attw --pack --profile esm-only",
 		"lint": "biome check src test *.ts",
 		"format": "biome format --write src test *.ts",
-		"typecheck": "tsc --noEmit"
+		"typecheck": "tsc --noEmit",
+		"prepublishOnly": "npm run lint && npm run typecheck && npm test && npm run build && npm run check:package"
 	},
 	"keywords": [
 		"http",
 		"rfc9530",
+		"rfc9457",
 		"content-digest",
 		"repr-digest",
-		"unencoded-digest"
+		"unencoded-digest",
+		"problem-details"
 	],
 	"author": "Thibault Meunier",
 	"license": "MIT",
