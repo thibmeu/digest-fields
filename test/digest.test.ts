@@ -1,5 +1,6 @@
 import { expect, test, vi } from "vitest";
 import {
+	DigestError,
 	digest,
 	parseDigest,
 	parseWantDigest,
@@ -39,25 +40,42 @@ test("Unencoded-Digest §6 — gzip range, coded representation and decoded repr
 });
 
 test("verification requires a supported match and rejects conflicting digests", async () => {
-	expect(await verifyDigest(plain, `${sha256};v=1, future=:AQ==:, ${sha512}`)).toBe(true);
-	expect(await verifyDigest(plain, `${sha256}, ${sha512}`, "sha-512")).toBe(true);
-	expect(await verifyDigest(plain, sha256, "sha-512")).toBe(false);
-	expect(await verifyDigest(plain.subarray(0, -1), sha512)).toBe(false);
-	expect(await verifyDigest(plain, `${sha256}, ${sha512.replace("Wjy", "Xjy")}`)).toBe(false);
+	await verifyDigest(plain, `${sha256};v=1, future=:AQ==:, ${sha512}`);
+	await verifyDigest(plain, `${sha256}, ${sha512}`, "sha-512");
+	await expect(verifyDigest(plain, sha256, "sha-512")).rejects.toMatchObject({
+		name: "DigestError",
+		code: "missing",
+	});
+	await expect(verifyDigest(plain, "md5=:AQ==:", "sha-512")).rejects.toMatchObject({
+		code: "missing",
+	});
+	await expect(verifyDigest(plain, sha256, "md5" as "sha-256")).rejects.toThrow(TypeError);
+	await expect(verifyDigest(plain.subarray(0, -1), sha512)).rejects.toMatchObject({
+		code: "mismatch",
+	});
+	await expect(
+		verifyDigest(plain, `${sha256}, ${sha512.replace("Wjy", "Xjy")}`),
+	).rejects.toMatchObject({ code: "mismatch" });
 	const flippedLastByte = parseDigest(sha256)["sha-256"]?.slice();
 	if (!flippedLastByte) throw new Error("Missing parsed sha-256");
 	flippedLastByte[31] = (flippedLastByte[31] ?? 0) ^ 1;
-	expect(await verifyDigest(plain, serializeDigest({ "sha-256": flippedLastByte }))).toBe(false);
-	for (const field of [
-		null,
-		undefined,
-		"",
-		"md5=:AQ==:",
-		"sha-256=:AQ==:",
-		`${sha256}, bad=1`,
-		`${sha256}, x=:!:`,
-	]) {
-		expect(await verifyDigest(plain, field)).toBe(false);
+	await expect(
+		verifyDigest(plain, serializeDigest({ "sha-256": flippedLastByte })),
+	).rejects.toMatchObject({ code: "mismatch" });
+	for (const [field, code] of [
+		[null, "missing"],
+		[undefined, "missing"],
+		["", "missing"],
+		["   ", "missing"],
+		["md5=:AQ==:", "unsupported"],
+		["sha-256=:AQ==:", "mismatch"],
+		[`${sha256}, bad=1`, "malformed"],
+		[`${sha256}, x=:!:`, "malformed"],
+	] as const) {
+		const error = await verifyDigest(plain, field).catch((err: unknown) => err);
+		expect(error).toBeInstanceOf(DigestError);
+		expect(error).toMatchObject({ name: "DigestError", code });
+		if (code === "malformed") expect((error as DigestError).cause).toBeInstanceOf(Error);
 	}
 });
 
@@ -66,13 +84,15 @@ test("both hashes verify the bytes supplied at call time", async () => {
 	const mixed = `${sha256}, ${await digest(new Uint8Array(body.length), "sha-512")}`;
 	const pending = verifyDigest(body, mixed);
 	body.fill(0);
-	expect(await pending).toBe(false);
+	await expect(pending).rejects.toMatchObject({ code: "mismatch" });
 });
 
 test("verification rejects wrong-length digests before hashing", async () => {
 	const spy = vi.spyOn(crypto.subtle, "digest");
 	try {
-		expect(await verifyDigest(plain, `sha-256=:AQ==:, ${sha512}`)).toBe(false);
+		await expect(verifyDigest(plain, `sha-256=:AQ==:, ${sha512}`)).rejects.toMatchObject({
+			code: "mismatch",
+		});
 		expect(spy).not.toHaveBeenCalled();
 	} finally {
 		spy.mockRestore();
@@ -132,7 +152,7 @@ test("SharedArrayBuffer-backed views work across digest, verifyDigest and serial
 	const slice = shared.subarray(1, 1 + plain.length);
 	const field = await digest(slice);
 	expect(field).toBe(sha256);
-	expect(await verifyDigest(slice, field)).toBe(true);
+	await verifyDigest(slice, field);
 	expect(serializeDigest({ future: shared.subarray(1, 2) })).toBe("future=:QQ==:");
 });
 
@@ -146,13 +166,13 @@ test("resizable ArrayBuffers and views work across digest, verifyDigest and seri
 	bytes.set(plain, 1);
 	const slice = new DataView(resizable, 1, plain.length);
 	expect(await digest(slice)).toBe(sha256);
-	expect(await verifyDigest(slice, sha256)).toBe(true);
+	await verifyDigest(slice, sha256);
 	expect(serializeDigest({ future: new Uint8Array(resizable, 1, 1) })).toBe("future=:QQ==:");
 
 	const exact = new ResizableArrayBuffer(plain.length, { maxByteLength: plain.length + 16 });
 	new Uint8Array(exact).set(plain);
 	expect(await digest(exact)).toBe(sha256);
-	expect(await verifyDigest(exact, sha256)).toBe(true);
+	await verifyDigest(exact, sha256);
 });
 
 test("RFC 9530 §4 — negotiate only supported algorithms with positive weights", () => {

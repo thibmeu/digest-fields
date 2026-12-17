@@ -1,0 +1,15 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] - 2026-12-17
+
+### Added
+
+- RFC 9530 (`Content-Digest`, `Repr-Digest`, `Want-Content-Digest`, `Want-Repr-Digest`) and HTTP Unencoded Digest draft-05 (`Unencoded-Digest`, `Want-Unencoded-Digest`) header constants and field helpers.
+- `digest` and `verifyDigest` using Web Crypto (`sha-256`, `sha-512`), throwing `DigestError` (`missing`, `malformed`, `unsupported`, `mismatch`) on verification failure.
+- `parseDigest` and `serializeDigest` for Structured Fields digest dictionaries and precomputed hashes.
+- `parseWantDigest`, `serializeWantDigest`, and `selectAlgorithm` for digest preference negotiation.
+- ESM build with TypeScript declarations for Node.js, Cloudflare Workers, and browsers.

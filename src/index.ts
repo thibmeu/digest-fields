@@ -11,6 +11,18 @@ export type Algorithm = "sha-256" | "sha-512";
 export type Bytes = ArrayBuffer | ArrayBufferView;
 export type Digests = Partial<Record<string, Uint8Array<ArrayBuffer>>>;
 export type Preferences = Partial<Record<string, number>>;
+export type DigestErrorCode = "missing" | "malformed" | "unsupported" | "mismatch";
+
+/** Why verifyDigest rejected a field. */
+export class DigestError extends Error {
+	override readonly name = "DigestError";
+	readonly code: DigestErrorCode;
+
+	constructor(code: DigestErrorCode, message: string, options?: ErrorOptions) {
+		super(message, options);
+		this.code = code;
+	}
+}
 
 function supported(name: string): name is Algorithm {
 	return name === "sha-256" || name === "sha-512";
@@ -79,39 +91,48 @@ export async function digest(
 	return serializeDictionary(Object.fromEntries(await hash(data, names)));
 }
 
+function mismatch(name: Algorithm): DigestError {
+	return new DigestError("mismatch", `${name} digest does not match the bytes`);
+}
+
 /**
  * Require at least one supported digest and verify every supported member.
- * Missing, malformed or mismatched fields return false. Web Crypto errors reject the promise.
+ * Throws a DigestError if the field fails verification. Web Crypto errors propagate.
  */
 export async function verifyDigest(
 	data: Bytes,
 	field: string | null | undefined,
 	required?: Algorithm,
-): Promise<boolean> {
-	if (!field) return false;
+): Promise<void> {
+	if (required !== undefined && !supported(required)) {
+		throw new TypeError("Expected SHA-256 or SHA-512");
+	}
 	let digests: Digests;
 	try {
-		digests = parseDigest(field);
-	} catch {
-		return false;
+		digests = parseDigest(field ?? "");
+	} catch (cause) {
+		throw new DigestError("malformed", "Malformed digest field", { cause });
 	}
+	if (!Object.keys(digests).length) throw new DigestError("missing", "Missing digest field");
 	const names = Object.keys(digests).filter(supported);
-	if (!names.length || (required !== undefined && !names.includes(required))) return false;
+	if (required !== undefined && !names.includes(required)) {
+		throw new DigestError("missing", `Missing required ${required} digest`);
+	}
+	if (!names.length) throw new DigestError("unsupported", "No sha-256 or sha-512 digest");
 	for (const name of names) {
-		if (digests[name]?.length !== (name === "sha-256" ? 32 : 64)) return false;
+		if (digests[name]?.length !== (name === "sha-256" ? 32 : 64)) throw mismatch(name);
 	}
 
 	for (const [name, buffer] of await hash(data, names)) {
 		const expected = digests[name];
 		const actual = new Uint8Array(buffer);
-		if (actual.length !== expected?.length) return false;
+		if (actual.length !== expected?.length) throw mismatch(name);
 		let difference = 0;
 		for (let i = 0; i < expected.length; i++) {
 			difference |= (actual[i] ?? 0) ^ (expected[i] ?? 0);
 		}
-		if (difference !== 0) return false;
+		if (difference !== 0) throw mismatch(name);
 	}
-	return true;
 }
 
 function weight(value: unknown): number {

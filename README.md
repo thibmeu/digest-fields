@@ -14,9 +14,7 @@ import { CONTENT_DIGEST_HEADER, digest, verifyDigest } from "digest-fields";
 const body = new TextEncoder().encode('{"hello": "world"}\n');
 const headers = new Headers({ [CONTENT_DIGEST_HEADER]: await digest(body) });
 
-if (!(await verifyDigest(body, headers.get(CONTENT_DIGEST_HEADER)))) {
-  throw new Error("Missing or invalid Content-Digest");
-}
+await verifyDigest(body, headers.get(CONTENT_DIGEST_HEADER)); // throws DigestError on failure
 ```
 
 ## Choosing the bytes
@@ -58,7 +56,7 @@ Weights are integers from 0 to 10. Selection takes the highest positive supporte
 ## Verification policy
 
 - `digest(bytes)` defaults to SHA-256. Pass `"sha-512"` for SHA-512 or `["sha-256", "sha-512"]` for both. Web Crypto takes the whole input at once.
-- `verifyDigest(bytes, field, required?)` returns false for missing, malformed or unsupported-only fields. Every supported digest present must match. Pass `"sha-512"` as the third argument to require its presence. Web Crypto errors propagate.
+- `verifyDigest(bytes, field, required?)` resolves if every supported digest present matches, and throws a `DigestError` otherwise. Its `code` is `"missing"`, `"malformed"`, `"unsupported"` (no SHA-256 or SHA-512 digest) or `"mismatch"`. Pass `"sha-512"` as the third argument to require its presence; its absence is `"missing"`. Web Crypto errors propagate.
 - `parseDigest(field)` returns a record of Uint8Array values. `serializeDigest(record)` accepts precomputed bytes, including output from an incremental hasher. Both field parsers preserve unknown algorithm names, ignore parameters and throw on invalid syntax or member types. Structured Fields uses the last occurrence of a repeated key.
 
 A digest alone cannot authenticate a sender. An attacker who can replace both the bytes and the field can recompute the digest. Protect the field and relevant metadata with an authenticated channel or an HTTP message signature.
