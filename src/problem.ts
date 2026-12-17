@@ -1,5 +1,4 @@
-import { serializeByteSequence } from "structured-headers";
-import { type Bytes, toBufferSource } from "./bytes.ts";
+import { type Bytes, isValidBase64, toBase64, toBufferSource } from "./bytes.ts";
 import type { DigestError, DigestFieldHeader, DigestHeader } from "./index.ts";
 
 export const PROBLEM_JSON_MEDIA_TYPE = "application/problem+json";
@@ -31,19 +30,13 @@ export type DigestProblem =
 	  };
 
 function formatProvidedDigest(value: string | Bytes): string {
-	if (typeof value !== "string") return serializeByteSequence(toBufferSource(value));
-	const b64 = value.slice(1, -1);
+	if (typeof value !== "string") return `:${toBase64(toBufferSource(value))}:`;
 	if (
 		value.length < 2 ||
 		!value.startsWith(":") ||
 		!value.endsWith(":") ||
-		!/^[A-Za-z0-9+/=]*$/.test(b64)
+		!isValidBase64(value.slice(1, -1))
 	) {
-		throw new TypeError("Expected a Structured Fields byte sequence");
-	}
-	try {
-		atob(b64);
-	} catch {
 		throw new TypeError("Expected a Structured Fields byte sequence");
 	}
 	return value;

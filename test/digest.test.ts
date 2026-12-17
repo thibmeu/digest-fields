@@ -231,7 +231,24 @@ test("preferences require Structured Fields integers in [0, 10]", () => {
 	expect(() => parseWantDigest('sha-256=5;note=%"hello\\\\", sha-512=1.0')).toThrow(TypeError);
 	expect(Object.is(parseWantDigest("sha-256=-0")["sha-256"], 0)).toBe(true);
 	expect(() => serializeWantDigest({ "sha-256": 0.5 })).toThrow();
+	expect(() => serializeWantDigest({ BAD: 5 })).toThrow(TypeError);
 	expect(() =>
 		serializeWantDigest(new Map([["sha-256", 99]]) as unknown as Record<string, number>),
 	).toThrow(TypeError);
+});
+
+test("base64 encoding falls back cleanly when Uint8Array.prototype.toBase64 is unavailable", async () => {
+	const descriptor = Object.getOwnPropertyDescriptor(Uint8Array.prototype, "toBase64");
+	if (!descriptor?.configurable) return;
+	Object.defineProperty(Uint8Array.prototype, "toBase64", {
+		value: undefined,
+		configurable: true,
+		writable: true,
+	});
+	try {
+		expect(await digest(plain)).toBe(sha256);
+		expect(serializeDigest({ future: Uint8Array.of(0x41, 0x42) })).toBe("future=:QUI=:");
+	} finally {
+		Object.defineProperty(Uint8Array.prototype, "toBase64", descriptor);
+	}
 });

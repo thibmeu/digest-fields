@@ -1,5 +1,5 @@
-import { parseDictionary, serializeDictionary } from "structured-headers";
-import { type Bytes, toBufferSource } from "./bytes.ts";
+import { parseDictionary } from "structured-headers";
+import { type Bytes, toBase64, toBufferSource } from "./bytes.ts";
 
 export type { Bytes };
 
@@ -66,6 +66,13 @@ function supported(name: string): name is Algorithm {
 	return name === "sha-256" || name === "sha-512";
 }
 
+function validateKey(key: string): string {
+	if (!/^[a-z*][a-z0-9_.*-]*$/.test(key)) {
+		throw new TypeError(`Invalid Structured Fields key: ${key}`);
+	}
+	return key;
+}
+
 /** Parse Content-Digest, Repr-Digest or Unencoded-Digest, ignoring parameters. */
 export function parseDigest(field: string): Digests {
 	const result: Digests = Object.create(null);
@@ -81,12 +88,12 @@ export function serializeDigest(digests: Readonly<Partial<Record<string, Bytes>>
 	if (digests instanceof Map || Array.isArray(digests)) {
 		throw new TypeError("Expected a digest record");
 	}
-	const entries: Record<string, ArrayBuffer | Uint8Array<ArrayBuffer>> = Object.create(null);
+	const members: string[] = [];
 	for (const [name, value] of Object.entries(digests)) {
 		if (value === undefined) continue;
-		entries[name] = toBufferSource(value);
+		members.push(`${validateKey(name)}=:${toBase64(toBufferSource(value))}:`);
 	}
-	return serializeDictionary(entries);
+	return members.join(", ");
 }
 
 function hash(data: Bytes, names: Algorithm[]) {
@@ -104,7 +111,7 @@ export async function digest(
 ): Promise<string> {
 	const names = typeof algorithms === "string" ? [algorithms] : [...new Set(algorithms)];
 	if (!names.length || !names.every(supported)) throw new TypeError("Expected SHA-256 or SHA-512");
-	return serializeDictionary(Object.fromEntries(await hash(data, names)));
+	return (await hash(data, names)).map(([name, buf]) => `${name}=:${toBase64(buf)}:`).join(", ");
 }
 
 /**
@@ -209,12 +216,12 @@ export function serializeWantDigest(preferences: Readonly<Preferences>): string 
 	if (preferences instanceof Map || Array.isArray(preferences)) {
 		throw new TypeError("Expected a preference record");
 	}
-	const entries: Record<string, number> = Object.create(null);
+	const members: string[] = [];
 	for (const [name, value] of Object.entries(preferences)) {
 		if (value === undefined) continue;
-		entries[name] = weight(value);
+		members.push(`${validateKey(name)}=${weight(value)}`);
 	}
-	return serializeDictionary(entries);
+	return members.join(", ");
 }
 
 /** Prefer SHA-512 on ties. Zero and unlisted algorithms are ineligible. */

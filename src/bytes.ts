@@ -1,5 +1,10 @@
 export type Bytes = ArrayBuffer | ArrayBufferView;
 
+type Base64Uint8Array = Uint8Array & { toBase64?: () => string };
+type Base64Uint8ArrayConstructor = Uint8ArrayConstructor & {
+	fromBase64?: (input: string) => Uint8Array;
+};
+
 function isArrayBuffer(buffer: ArrayBufferLike): buffer is ArrayBuffer {
 	if (buffer instanceof ArrayBuffer) return true;
 	try {
@@ -38,4 +43,27 @@ export function toBufferSource(data: Bytes): ArrayBuffer | Uint8Array<ArrayBuffe
 	const copy = new Uint8Array(data.byteLength);
 	copy.set(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
 	return copy;
+}
+
+export function toBase64(data: ArrayBuffer | Uint8Array<ArrayBuffer>): string {
+	const bytes = (data instanceof Uint8Array ? data : new Uint8Array(data)) as Base64Uint8Array;
+	if (typeof bytes.toBase64 === "function") return bytes.toBase64();
+	let binary = "";
+	for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i] ?? 0);
+	return btoa(binary);
+}
+
+export function isValidBase64(value: string): boolean {
+	if (!/^[A-Za-z0-9+/=]*$/.test(value)) return false;
+	const { fromBase64 } = Uint8Array as Base64Uint8ArrayConstructor;
+	try {
+		if (typeof fromBase64 === "function") {
+			fromBase64(value);
+		} else {
+			atob(value);
+		}
+		return true;
+	} catch {
+		return false;
+	}
 }

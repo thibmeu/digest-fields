@@ -1,6 +1,6 @@
 {
 	"name": "digest-fields",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"description": "HTTP digest, preference, and RFC 9457 problem detail fields for RFC 9530 and Unencoded-Digest",
 	"type": "module",
 	"sideEffects": false,
