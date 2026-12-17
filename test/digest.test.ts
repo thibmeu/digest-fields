@@ -1,0 +1,117 @@
+import { expect, test, vi } from "vitest";
+import {
+	digest,
+	parseDigest,
+	parseWantDigest,
+	selectAlgorithm,
+	serializeDigest,
+	serializeWantDigest,
+	verifyDigest,
+} from "../src/index.ts";
+
+const text = new TextEncoder();
+const plain = text.encode("An unexceptional string\n");
+const sha256 = "sha-256=:5Bv3NIx05BPnh0jMph6v1RJ5Q7kl9LKMtQxmvc9+Z7Y=:";
+const sha512 =
+	"sha-512=:WjyMuMD9EI/v0RoJchcevbo6lF498VyE9564OgXf+98iJptoSvb1Czo9uVJu2bVU/tOv90huiMG3+YaMX1kipw==:";
+
+test("RFC 9530 B.2 — HEAD has empty content but a complete selected representation", async () => {
+	expect(await digest(new Uint8Array())).toBe(
+		"sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:",
+	);
+	expect(await digest(text.encode('{"hello": "world"}\n'))).toBe(
+		"sha-256=:RK/0qy18MlBSVnWgjwz6lZEWjP/lF5HF9bvEF8FabDg=:",
+	);
+});
+
+test("Unencoded-Digest §6 — gzip range, coded representation and decoded representation", async () => {
+	const hex =
+		"1f8b0800791f086400ff73cc5328cd4bad484e2d28c9cccf4bcc51282e29cacc4be702007eaf074418000000";
+	const gzip = Uint8Array.from(hex.match(/../g) ?? [], (byte) => Number.parseInt(byte, 16));
+	expect(await digest(gzip.subarray(0, 10))).toBe(
+		"sha-256=:SotB7Pa5A7iHSBdh9mg1Ev/ktAzrxU4Z8ldcCIUyfI4=:",
+	);
+	expect(await digest(gzip)).toBe("sha-256=:kwcdt3RBGcsLaj7QSz9AW8MuwJaLjOJqUU/jKixF2oU=:");
+	expect(await digest(plain, ["sha-256", "sha-512"])).toBe(`${sha256}, ${sha512}`);
+	expect(await digest(plain, ["sha-256", "sha-256"])).toBe(sha256);
+	await expect(digest(plain, [])).rejects.toThrow(TypeError);
+	await expect(digest(plain, ["md5" as "sha-256"])).rejects.toThrow(TypeError);
+});
+
+test("verification requires a supported match and rejects conflicting digests", async () => {
+	expect(await verifyDigest(plain, `${sha256};v=1, future=:AQ==:, ${sha512}`)).toBe(true);
+	expect(await verifyDigest(plain, `${sha256}, ${sha512}`, "sha-512")).toBe(true);
+	expect(await verifyDigest(plain, sha256, "sha-512")).toBe(false);
+	expect(await verifyDigest(plain.subarray(0, -1), sha512)).toBe(false);
+	expect(await verifyDigest(plain, `${sha256}, ${sha512.replace("Wjy", "Xjy")}`)).toBe(false);
+	for (const field of [
+		null,
+		undefined,
+		"",
+		"md5=:AQ==:",
+		"sha-256=:AQ==:",
+		`${sha256}, bad=1`,
+		`${sha256}, x=:!:`,
+	]) {
+		expect(await verifyDigest(plain, field)).toBe(false);
+	}
+});
+
+test("verification rejects wrong-length digests before hashing", async () => {
+	const spy = vi.spyOn(crypto.subtle, "digest");
+	try {
+		expect(await verifyDigest(plain, `sha-256=:AQ==:, ${sha512}`)).toBe(false);
+		expect(spy).not.toHaveBeenCalled();
+	} finally {
+		spy.mockRestore();
+	}
+});
+
+test("precomputed bytes respect view boundaries, input validation and Structured Fields key syntax", () => {
+	const bytes = Uint8Array.of(0, 255, 0).subarray(1, 2);
+	expect(serializeDigest({ future: bytes })).toBe("future=:/w==:");
+	expect(serializeDigest({ future: bytes.slice().buffer, skip: undefined })).toBe("future=:/w==:");
+	expect(parseDigest("future=:/w==:;ext")).toEqual({ future: bytes });
+	expect(() => serializeDigest({ "x, y": bytes })).toThrow();
+	expect(() => serializeDigest({ "sha-256": "not-bytes" as unknown as Uint8Array })).toThrow(
+		TypeError,
+	);
+	expect(() =>
+		serializeDigest(new Map([["sha-256", "not-bytes"]]) as unknown as Record<string, Uint8Array>),
+	).toThrow(TypeError);
+});
+
+test("SharedArrayBuffer-backed views work across digest, verifyDigest and serializeDigest", async () => {
+	if (typeof SharedArrayBuffer === "undefined") return;
+	const shared = new Uint8Array(new SharedArrayBuffer(plain.length + 2));
+	shared.set(plain, 1);
+	const slice = shared.subarray(1, 1 + plain.length);
+	const field = await digest(slice);
+	expect(field).toBe(sha256);
+	expect(await verifyDigest(slice, field)).toBe(true);
+	expect(serializeDigest({ future: shared.subarray(1, 2) })).toBe("future=:QQ==:");
+});
+
+test("RFC 9530 §4 — negotiate only supported algorithms with positive weights", () => {
+	const field = "sha-512=3, sha-256=10, unixsum=0";
+	const preferences = parseWantDigest(`${field};q=1.0;note=", x=2.0"`);
+	expect(serializeWantDigest(preferences)).toBe(field);
+	expect(selectAlgorithm(preferences)).toBe("sha-256");
+	expect(selectAlgorithm({ "sha-256": 1, "sha-512": 1 })).toBe("sha-512");
+	expect(selectAlgorithm({ "sha-256": 0, future: 10 })).toBeUndefined();
+	expect(serializeWantDigest({ "sha-256": 5, "sha-512": undefined })).toBe("sha-256=5");
+});
+
+test("preferences require Structured Fields integers in [0, 10]", () => {
+	for (const value of ["-1", "11", "1.0", "0.0", "-0.0", "?1", "(1)"]) {
+		expect(() => parseWantDigest(`sha-256=5, sha-512=${value}`)).toThrow();
+	}
+	expect(parseWantDigest("sha-256=1.0, sha-256=5")).toEqual({ "sha-256": 5 });
+	expect(parseWantDigest('sha-256=5;note=%"hello\\\\, x=1.0"')).toEqual({ "sha-256": 5 });
+	expect(() => parseWantDigest('sha-256=5;note=%"hello\\\\", sha-512=1.0')).toThrow(TypeError);
+	expect(Object.is(parseWantDigest("sha-256=-0")["sha-256"], 0)).toBe(true);
+	expect(() => serializeWantDigest({ "sha-256": 0.5 })).toThrow();
+	expect(() =>
+		serializeWantDigest(new Map([["sha-256", 99]]) as unknown as Record<string, number>),
+	).toThrow(TypeError);
+});
